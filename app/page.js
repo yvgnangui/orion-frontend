@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   LayoutDashboard, Users, ShoppingCart, Package, BarChart3,
   Plus, Search, X, Truck, CheckCircle2, Clock, FileWarning,
-  Bell, Phone, MapPin, ArrowUpRight, LogOut, Lock, User as UserIcon, AlertCircle,
+  Bell, Phone, MapPin, ArrowUpRight, LogOut, Lock, User as UserIcon, AlertCircle, Menu,
 } from "lucide-react";
 import { api } from "../lib/api";
 
@@ -134,7 +134,7 @@ function LoginScreen({ onLogin }) {
 }
 
 // ---------- Coquille applicative ----------
-function Sidebar({ view, setView, role, user, onLogout }) {
+function Sidebar({ view, setView, role, user, onLogout, mobileOpen, setMobileOpen }) {
   const items = [
     { id: "dashboard", label: "Tableau de bord", icon: LayoutDashboard, roles: ["NIVEAU_1", "NIVEAU_2"] },
     { id: "clients", label: "Clients", icon: Users, roles: ["NIVEAU_1", "NIVEAU_2"] },
@@ -143,41 +143,62 @@ function Sidebar({ view, setView, role, user, onLogout }) {
     { id: "rapports", label: "Rapports", icon: BarChart3, roles: ["NIVEAU_1"] },
   ];
   return (
-    <div style={{ background: NAVY, width: 240 }} className="h-screen flex flex-col shrink-0">
-      <div className="flex items-center px-5 py-6">
-        <div className="bg-white rounded-lg px-2.5 py-1.5"><img src="/icons/logo.png" alt="Orion International" className="h-6 w-auto" /></div>
-      </div>
-      <nav className="flex-1 px-3 space-y-1">
-        {items.filter((it) => it.roles.includes(role)).map((it) => {
-          const Icon = it.icon; const active = view === it.id;
-          return (
-            <button key={it.id} onClick={() => setView(it.id)} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm" style={{ background: active ? "rgba(255,255,255,0.12)" : "transparent", color: active ? "#fff" : "rgba(255,255,255,0.65)" }}>
-              <Icon size={18} /><span>{it.label}</span>
-            </button>
-          );
-        })}
-      </nav>
-      <div className="px-3 pb-5">
-        <div className="rounded-lg p-3 flex items-center gap-2.5" style={{ background: "rgba(255,255,255,0.06)" }}>
-          <div style={{ background: ORANGE }} className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-medium">{role === "NIVEAU_1" ? "AD" : "CO"}</div>
-          <div className="flex-1 min-w-0">
-            <p className="text-xs text-white truncate">{user?.identifiant}</p>
-            <p className="text-[11px]" style={{ color: "rgba(255,255,255,0.5)" }}>{role === "NIVEAU_1" ? "Administrateur" : "Commercial"}</p>
+    <>
+      {mobileOpen && (
+        <div className="fixed inset-0 bg-black/40 z-40 md:hidden" onClick={() => setMobileOpen(false)} />
+      )}
+      <div
+        style={{ background: NAVY, width: 240 }}
+        className={
+          "h-screen flex flex-col shrink-0 fixed md:static top-0 left-0 z-50 transition-transform duration-200 " +
+          (mobileOpen ? "translate-x-0" : "-translate-x-full") +
+          " md:translate-x-0"
+        }
+      >
+        <div className="flex items-center justify-between px-5 py-6">
+          <div className="bg-white rounded-lg px-2.5 py-1.5"><img src="/icons/logo.png" alt="Orion International" className="h-6 w-auto" /></div>
+          <button onClick={() => setMobileOpen(false)} className="text-white/60 md:hidden"><X size={20} /></button>
+        </div>
+        <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
+          {items.filter((it) => it.roles.includes(role)).map((it) => {
+            const Icon = it.icon; const active = view === it.id;
+            return (
+              <button
+                key={it.id}
+                onClick={() => { setView(it.id); setMobileOpen(false); }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm"
+                style={{ background: active ? "rgba(255,255,255,0.12)" : "transparent", color: active ? "#fff" : "rgba(255,255,255,0.65)" }}
+              >
+                <Icon size={18} /><span>{it.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="px-3 pb-5">
+          <div className="rounded-lg p-3 flex items-center gap-2.5" style={{ background: "rgba(255,255,255,0.06)" }}>
+            <div style={{ background: ORANGE }} className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-medium shrink-0">{role === "NIVEAU_1" ? "AD" : "CO"}</div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs text-white truncate">{user?.identifiant}</p>
+              <p className="text-[11px]" style={{ color: "rgba(255,255,255,0.5)" }}>{role === "NIVEAU_1" ? "Administrateur" : "Commercial"}</p>
+            </div>
+            <button onClick={onLogout} className="text-white/50 hover:text-white shrink-0"><LogOut size={15} /></button>
           </div>
-          <button onClick={onLogout} className="text-white/50 hover:text-white"><LogOut size={15} /></button>
         </div>
       </div>
-    </div>
+    </>
   );
 }
 
-function Topbar({ title }) {
+function Topbar({ title, onMenuClick }) {
   return (
-    <div className="flex items-center justify-between px-8 py-5 border-b border-gray-100">
-      <h1 className="text-xl font-semibold text-gray-900">{title}</h1>
-      <div className="relative">
+    <div className="flex items-center justify-between gap-3 px-4 md:px-8 py-4 md:py-5 border-b border-gray-100">
+      <div className="flex items-center gap-3 min-w-0">
+        <button onClick={onMenuClick} className="text-gray-500 md:hidden shrink-0"><Menu size={22} /></button>
+        <h1 className="text-lg md:text-xl font-semibold text-gray-900 truncate">{title}</h1>
+      </div>
+      <div className="relative hidden sm:block shrink-0">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-        <input placeholder="Rechercher..." className="pl-9 pr-4 py-2 text-sm rounded-lg border border-gray-200 w-56" />
+        <input placeholder="Rechercher..." className="pl-9 pr-4 py-2 text-sm rounded-lg border border-gray-200 w-40 md:w-56" />
       </div>
     </div>
   );
@@ -200,8 +221,8 @@ function Dashboard({ commandes, clients }) {
   const caTotal = commandes.filter((c) => ["LIVREE", "FACTUREE"].includes(c.statut)).reduce((s, c) => s + c.montantTotalTtc, 0);
   const enAttente = commandes.filter((c) => c.statut === "EN_ATTENTE_VALIDATION").length;
   return (
-    <div className="p-8 space-y-6">
-      <div className="grid grid-cols-3 gap-4">
+    <div className="p-4 md:p-8 space-y-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <KpiCard label="Chiffre d'affaires" value={fmt(caTotal)} icon={ArrowUpRight} />
         <KpiCard label="Commandes en attente" value={enAttente} icon={Clock} />
         <KpiCard label="Clients enregistrés" value={clients.length} icon={Users} />
@@ -256,18 +277,18 @@ function ClientModal({ onClose, onCreated }) {
           </div>
           <input value={form.nomRaisonSociale} onChange={(e) => setForm({ ...form, nomRaisonSociale: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Nom / Raison sociale" />
           {type === "ENTREPRISE" && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input value={form.dfe} onChange={(e) => setForm({ ...form, dfe: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="DFE" />
               <input value={form.rccm} onChange={(e) => setForm({ ...form, rccm: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="RCCM" />
             </div>
           )}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <select value={form.categorie} onChange={(e) => setForm({ ...form, categorie: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
               <option value="ELEVEUR">Éleveur</option><option value="DISTRIBUTEUR">Distributeur</option>
             </select>
             <input value={form.localisation} onChange={(e) => setForm({ ...form, localisation: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Localisation" />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input value={form.telephone} onChange={(e) => setForm({ ...form, telephone: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Téléphone" />
             <input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="E-mail" />
           </div>
@@ -289,16 +310,16 @@ function ClientModal({ onClose, onCreated }) {
 function Clients({ clients, onRefresh }) {
   const [showModal, setShowModal] = useState(false);
   return (
-    <div className="p-8">
+    <div className="p-4 md:p-8">
       <div className="flex items-center justify-between mb-5">
         <p className="text-sm text-gray-400">{clients.length} clients enregistrés</p>
         <button onClick={() => setShowModal(true)} style={{ background: NAVY }} className="flex items-center gap-1.5 text-white text-sm px-4 py-2 rounded-lg"><Plus size={15} /> Nouveau client</button>
       </div>
-      <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
+      <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto">
         {clients.length === 0 ? (
           <p className="text-sm text-gray-400 p-5">Aucun client pour l'instant.</p>
         ) : (
-          <table className="w-full text-sm">
+          <table className="w-full text-sm min-w-[600px]">
             <thead><tr className="border-b border-gray-100 text-left text-gray-400">
               <th className="px-5 py-3 font-medium">Client</th><th className="px-5 py-3 font-medium">Catégorie</th><th className="px-5 py-3 font-medium">Contact</th>
             </tr></thead>
@@ -351,7 +372,7 @@ function CommandeModal({ clients, produits, onClose, onCreated }) {
             <select value={clientId} onChange={(e) => setClientId(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
               {clients.map((c) => <option key={c.id} value={c.id}>{c.nomRaisonSociale}</option>)}
             </select>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <select value={produitId} onChange={(e) => setProduitId(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
                 {produits.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
               </select>
@@ -387,7 +408,7 @@ function Commandes({ commandes, clients, produits, role, onRefresh }) {
   }
 
   return (
-    <div className="p-8">
+    <div className="p-4 md:p-8">
       <div className="flex items-center justify-between mb-5">
         <p className="text-sm text-gray-400">{commandes.length} commandes</p>
         <button onClick={() => setShowModal(true)} style={{ background: NAVY }} className="flex items-center gap-1.5 text-white text-sm px-4 py-2 rounded-lg"><Plus size={15} /> Nouvelle commande</button>
@@ -430,21 +451,21 @@ function Produits({ produits, onRefresh }) {
   }
 
   return (
-    <div className="p-8">
+    <div className="p-4 md:p-8">
       <div className="flex items-center justify-between mb-5">
         <p className="text-sm text-gray-400">{produits.length} produits au catalogue</p>
         <button onClick={() => setShowForm(!showForm)} style={{ background: NAVY }} className="flex items-center gap-1.5 text-white text-sm px-4 py-2 rounded-lg"><Plus size={15} /> Nouveau produit</button>
       </div>
       {showForm && (
-        <div className="bg-white rounded-xl border border-gray-100 p-5 mb-5 grid grid-cols-4 gap-3">
+        <div className="bg-white rounded-xl border border-gray-100 p-5 mb-5 grid grid-cols-1 sm:grid-cols-4 gap-3">
           <input value={form.nom} onChange={(e) => setForm({ ...form, nom: e.target.value })} className="border border-gray-200 rounded-lg px-3 py-2 text-sm col-span-2" placeholder="Nom du produit" />
           <input type="number" value={form.prixUnitaire} onChange={(e) => setForm({ ...form, prixUnitaire: e.target.value })} className="border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Prix HT" />
           <button onClick={handleSave} style={{ background: NAVY }} className="text-white text-sm rounded-lg">Ajouter</button>
         </div>
       )}
-      <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
+      <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto">
         {produits.length === 0 ? <p className="text-sm text-gray-400 p-5">Aucun produit pour l'instant.</p> : (
-          <table className="w-full text-sm">
+          <table className="w-full text-sm min-w-[600px]">
             <thead><tr className="border-b border-gray-100 text-left text-gray-400"><th className="px-5 py-3 font-medium">Produit</th><th className="px-5 py-3 font-medium">Prix HT</th><th className="px-5 py-3 font-medium">TVA</th></tr></thead>
             <tbody>{produits.map((p) => (<tr key={p.id} className="border-b border-gray-50 last:border-0"><td className="px-5 py-3.5 text-gray-900">{p.nom}</td><td className="px-5 py-3.5 text-gray-600">{fmt(p.prixUnitaire)}</td><td className="px-5 py-3.5 text-gray-600">{p.tauxTva}%</td></tr>))}</tbody>
           </table>
@@ -468,7 +489,7 @@ function Rapports({ commandes }) {
     { label: "Résultat net final", val: resultatNet, strong: true },
   ];
   return (
-    <div className="p-8">
+    <div className="p-4 md:p-8">
       <div className="bg-white rounded-xl border border-gray-100 p-5 max-w-xl">
         <h3 className="font-medium text-gray-900 mb-4">Bilan</h3>
         {lignes.map((l) => (
@@ -490,6 +511,7 @@ export default function OrionApp() {
   const [clients, setClients] = useState([]);
   const [produits, setProduits] = useState([]);
   const [commandes, setCommandes] = useState([]);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   const role = user?.niveau || "NIVEAU_2";
 
@@ -532,9 +554,9 @@ export default function OrionApp() {
 
   return (
     <div className="flex h-screen bg-gray-50" style={{ fontFamily: "Inter, sans-serif" }}>
-      <Sidebar view={effectiveView} setView={setView} role={role} user={user} onLogout={() => { api.clearToken(); setUser(null); }} />
-      <div className="flex-1 flex flex-col overflow-auto">
-        <Topbar title={titles[effectiveView]} />
+      <Sidebar view={effectiveView} setView={setView} role={role} user={user} onLogout={() => { api.clearToken(); setUser(null); }} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} />
+      <div className="flex-1 flex flex-col overflow-auto min-w-0">
+        <Topbar title={titles[effectiveView]} onMenuClick={() => setMobileOpen(true)} />
         {effectiveView === "dashboard" && <Dashboard commandes={commandes} clients={clients} />}
         {effectiveView === "clients" && <Clients clients={clients} onRefresh={chargerDonnees} />}
         {effectiveView === "commandes" && <Commandes commandes={commandes} clients={clients} produits={produits} role={role} onRefresh={chargerDonnees} />}
