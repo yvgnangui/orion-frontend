@@ -1261,9 +1261,11 @@ export default function OrionApp() {
         setDepenses(await api.getDepenses());
       }
     } catch (e) {
-      // Session expirée ou serveur indisponible
-      api.clearToken();
-      setUser(null);
+      console.error("Erreur lors du chargement des données :", e);
+      if (e.status === 401) {
+        api.clearToken();
+        setUser(null);
+      }
     }
   }
 
