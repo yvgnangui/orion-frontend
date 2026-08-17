@@ -4,19 +4,12 @@ import {
   LayoutDashboard, Users, ShoppingCart, Package, BarChart3,
   Plus, Search, X, Truck, CheckCircle2, Clock, FileWarning,
   Bell, Phone, MapPin, ArrowUpRight, LogOut, Lock, User as UserIcon, AlertCircle, Menu, Edit2, Trash2,
+  Camera, Upload, Wallet, Target, TrendingUp, Receipt,
 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, fichierEnDataUrl } from "../lib/api";
 
 const NAVY = "#00367D";
 const ORANGE = "#ED772B";
-
-const STATUTS = {
-  EN_ATTENTE_VALIDATION: { label: "En attente de validation", bg: "#FDF3E7", text: "#8A5A15", dot: "#E6A23C" },
-  VALIDEE_ATTENTE_LIVRAISON: { label: "Validée, en attente de livraison", bg: "#E9EFFA", text: "#1E4E9C", dot: "#3E7BD6" },
-  LIVREE: { label: "Livrée", bg: "#EAF6EF", text: "#177A4C", dot: "#2FAE72" },
-  FACTUREE: { label: "Facturée", bg: "#EAF0FA", text: NAVY, dot: NAVY },
-  ANNULEE: { label: "Annulée", bg: "#FBEAEA", text: "#B23A2E", dot: "#D8432E" },
-};
 
 function fmt(n) {
   return new Intl.NumberFormat("fr-FR").format(n || 0) + " F";
@@ -50,14 +43,48 @@ function CategorieTailleBadge({ client }) {
   );
 }
 
-function StatutBadge({ statut }) {
-  const s = STATUTS[statut] || STATUTS.EN_ATTENTE_VALIDATION;
+const STATUTS_BON = {
+  EN_ATTENTE_VALIDATION: { label: "En attente de validation", bg: "#FDF3E7", text: "#8A5A15", dot: "#E6A23C" },
+  VALIDE: { label: "Validé", bg: "#E9EFFA", text: "#1E4E9C", dot: "#3E7BD6" },
+  EN_COURS: { label: "En cours de retrait", bg: "#EAF0FA", text: NAVY, dot: NAVY },
+  TERMINE: { label: "Soldé", bg: "#EAF6EF", text: "#177A4C", dot: "#2FAE72" },
+  ANNULE: { label: "Annulé", bg: "#FBEAEA", text: "#B23A2E", dot: "#D8432E" },
+};
+
+const STATUTS_RETRAIT = {
+  EN_ATTENTE_VALIDATION: { label: "En attente de validation", bg: "#FDF3E7", text: "#8A5A15", dot: "#E6A23C" },
+  VALIDE: { label: "Validé", bg: "#E9EFFA", text: "#1E4E9C", dot: "#3E7BD6" },
+  LIVRE: { label: "Livré", bg: "#EAF0FA", text: NAVY, dot: NAVY },
+  FACTURE: { label: "Facturé", bg: "#EAF6EF", text: "#177A4C", dot: "#2FAE72" },
+  ANNULE: { label: "Annulé", bg: "#FBEAEA", text: "#B23A2E", dot: "#D8432E" },
+};
+
+function StatutBonBadge({ statut }) {
+  const s = STATUTS_BON[statut] || STATUTS_BON.EN_ATTENTE_VALIDATION;
   return (
     <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full" style={{ background: s.bg, color: s.text }}>
       <span className="w-1.5 h-1.5 rounded-full" style={{ background: s.dot }} />
       {s.label}
     </span>
   );
+}
+
+function StatutRetraitBadge({ statut }) {
+  const s = STATUTS_RETRAIT[statut] || STATUTS_RETRAIT.EN_ATTENTE_VALIDATION;
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-full" style={{ background: s.bg, color: s.text }}>
+      <span className="w-1.5 h-1.5 rounded-full" style={{ background: s.dot }} />
+      {s.label}
+    </span>
+  );
+}
+
+function PaiementBadge({ retrait }) {
+  const paye = retrait.montantPaye || 0;
+  const total = retrait.montantTotalTtc || 0;
+  if (paye >= total && total > 0) return <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Payée</span>;
+  if (paye > 0) return <span className="text-xs px-2 py-0.5 rounded-full bg-orange-50" style={{ color: ORANGE }}>Partiellement payée</span>;
+  return <span className="text-xs px-2 py-0.5 rounded-full bg-red-50 text-red-600">Impayée</span>;
 }
 
 // ---------- Connexion ----------
@@ -168,6 +195,7 @@ function Sidebar({ view, setView, role, user, onLogout, mobileOpen, setMobileOpe
     { id: "clients", label: "Clients", icon: Users, roles: ["NIVEAU_1", "NIVEAU_2"] },
     { id: "commandes", label: "Commandes", icon: ShoppingCart, roles: ["NIVEAU_1", "NIVEAU_2"] },
     { id: "produits", label: "Produits", icon: Package, roles: ["NIVEAU_1"] },
+    { id: "depenses", label: "Dépenses", icon: Wallet, roles: ["NIVEAU_1"] },
     { id: "rapports", label: "Rapports", icon: BarChart3, roles: ["NIVEAU_1"] },
   ];
   return (
@@ -245,28 +273,133 @@ function KpiCard({ label, value, icon: Icon }) {
 }
 
 // ---------- Vues ----------
-function Dashboard({ commandes, clients }) {
-  const caTotal = commandes.filter((c) => ["LIVREE", "FACTUREE"].includes(c.statut)).reduce((s, c) => s + c.montantTotalTtc, 0);
-  const enAttente = commandes.filter((c) => c.statut === "EN_ATTENTE_VALIDATION").length;
+function tousLesRetraits(commandes) {
+  return commandes.flatMap((c) =>
+    (c.lignes || []).flatMap((l) =>
+      (l.retraits || []).map((r) => ({ ...r, client: c.client, produit: l.produit, commande: c }))
+    )
+  );
+}
+
+function ObjectifModal({ objectif, onClose, onSaved }) {
+  const [quantiteTonnes, setQuantiteTonnes] = useState(objectif?.quantiteTonnes ?? "");
+  const [envoi, setEnvoi] = useState(false);
+
+  async function handleSave() {
+    setEnvoi(true);
+    try {
+      await api.definirObjectifMoisCourant(Number(quantiteTonnes) || 0);
+      onSaved();
+    } finally {
+      setEnvoi(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-xl w-full max-w-sm p-6">
+        <div className="flex items-center justify-between mb-4"><h3 className="font-semibold text-gray-900">Objectif du mois</h3><button onClick={onClose}><X size={18} /></button></div>
+        <label className="text-xs text-gray-500 mb-1 block">Quantité visée (tonnes)</label>
+        <input type="number" min="0" value={quantiteTonnes} onChange={(e) => setQuantiteTonnes(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Ex : 50" />
+        <div className="flex justify-end gap-2 mt-6">
+          <button onClick={onClose} className="px-4 py-2 text-sm rounded-lg border border-gray-200 text-gray-600">Annuler</button>
+          <button disabled={envoi} onClick={handleSave} style={{ background: NAVY }} className="px-4 py-2 text-sm rounded-lg text-white disabled:opacity-60">{envoi ? "..." : "Enregistrer"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Dashboard({ commandes, clients, objectif, role, onRefresh }) {
+  const [showObjectif, setShowObjectif] = useState(false);
+  const retraits = tousLesRetraits(commandes);
+  const retraitsCompteComme = retraits.filter((r) => ["VALIDE", "LIVRE", "FACTURE"].includes(r.statut));
+  const caTotal = retraits.filter((r) => ["LIVRE", "FACTURE"].includes(r.statut)).reduce((s, r) => s + r.montantTotalTtc, 0);
+
+  const maintenant = new Date();
+  const debutMois = new Date(maintenant.getFullYear(), maintenant.getMonth(), 1);
+  const finMois = new Date(maintenant.getFullYear(), maintenant.getMonth() + 1, 0);
+  const quantiteMoisCourant = retraitsCompteComme
+    .filter((r) => r.dateValidation && new Date(r.dateValidation) >= debutMois)
+    .reduce((s, r) => s + r.quantite, 0);
+
+  const joursEcoules = Math.min(maintenant.getDate(), finMois.getDate());
+  const prorataAttendu = joursEcoules / finMois.getDate();
+  const pourcentageObjectif = objectif?.quantiteTonnes ? (quantiteMoisCourant / objectif.quantiteTonnes) * 100 : null;
+  const pourcentageAttendu = Math.round(prorataAttendu * 100);
+
+  const septJours = new Date(maintenant.getTime() - 7 * 86400000);
+  const quantiteSemaine = retraitsCompteComme
+    .filter((r) => r.dateValidation && new Date(r.dateValidation) >= septJours)
+    .reduce((s, r) => s + r.quantite, 0);
+  const objectifSemaineTheorique = objectif?.quantiteTonnes ? objectif.quantiteTonnes / 4.33 : null;
+  const pourcentageSemaine = objectifSemaineTheorique ? Math.round((quantiteSemaine / objectifSemaineTheorique) * 100) : null;
+
+  const bonsEnAttente = commandes.filter((c) => c.statut === "EN_ATTENTE_VALIDATION").length;
+  const retraitsEnAttente = retraits.filter((r) => r.statut === "EN_ATTENTE_VALIDATION").length;
+
   return (
     <div className="p-4 md:p-8 space-y-6">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <KpiCard label="Chiffre d'affaires" value={fmt(caTotal)} icon={ArrowUpRight} />
-        <KpiCard label="Commandes en attente" value={enAttente} icon={Clock} />
+        <KpiCard label="Actions en attente" value={bonsEnAttente + retraitsEnAttente} icon={Clock} />
         <KpiCard label="Clients enregistrés" value={clients.length} icon={Users} />
       </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white rounded-xl border border-gray-100 p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <Target size={16} style={{ color: NAVY }} />
+              <h3 className="font-medium text-gray-900">Objectif du mois</h3>
+            </div>
+            {role === "NIVEAU_1" && (
+              <button onClick={() => setShowObjectif(true)} className="text-xs text-gray-400 hover:text-gray-700">Modifier</button>
+            )}
+          </div>
+          {!objectif?.quantiteTonnes ? (
+            <p className="text-sm text-gray-400">Aucun objectif défini pour ce mois par l'administrateur.</p>
+          ) : (
+            <>
+              <div className="flex items-baseline justify-between mb-2">
+                <p className="text-2xl font-semibold text-gray-900">{quantiteMoisCourant.toFixed(1)} t</p>
+                <p className="text-sm text-gray-400">objectif {objectif.quantiteTonnes} t</p>
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-gray-100 overflow-hidden">
+                <div className="h-full rounded-full" style={{ width: `${Math.min(100, pourcentageObjectif || 0)}%`, background: pourcentageObjectif >= pourcentageAttendu ? "#2FAE72" : ORANGE }} />
+              </div>
+              <p className="text-xs text-gray-400 mt-2">{Math.round(pourcentageObjectif || 0)}% atteint · {pourcentageAttendu}% attendu à ce stade du mois</p>
+            </>
+          )}
+        </div>
+
+        <div className="bg-white rounded-xl border border-gray-100 p-5">
+          <div className="flex items-center gap-2 mb-3">
+            <TrendingUp size={16} style={{ color: ORANGE }} />
+            <h3 className="font-medium text-gray-900">Performance de la semaine</h3>
+          </div>
+          <p className="text-2xl font-semibold text-gray-900">{quantiteSemaine.toFixed(1)} t</p>
+          {pourcentageSemaine !== null ? (
+            <p className="text-xs text-gray-400 mt-2">{pourcentageSemaine}% du rythme hebdomadaire nécessaire pour atteindre l'objectif du mois</p>
+          ) : (
+            <p className="text-xs text-gray-400 mt-2">Définissez un objectif mensuel pour voir ce suivi.</p>
+          )}
+        </div>
+      </div>
+
       <div className="bg-white rounded-xl border border-gray-100 p-5">
-        <h3 className="font-medium text-gray-900 mb-4">Commandes récentes</h3>
-        {commandes.length === 0 && <p className="text-sm text-gray-400">Aucune commande pour l'instant.</p>}
+        <h3 className="font-medium text-gray-900 mb-4">Retraits récents</h3>
+        {retraits.length === 0 && <p className="text-sm text-gray-400">Aucun retrait pour l'instant.</p>}
         <div className="space-y-1">
-          {commandes.slice(0, 8).map((c) => (
-            <div key={c.id} className="flex items-center justify-between py-2.5 border-b border-gray-50 last:border-0">
-              <div><p className="text-sm text-gray-900">{c.client?.nomRaisonSociale}</p></div>
-              <div className="flex items-center gap-4"><span className="text-sm text-gray-600">{fmt(c.montantTotalTtc)}</span><StatutBadge statut={c.statut} /></div>
+          {retraits.slice(0, 8).map((r) => (
+            <div key={r.id} className="flex items-center justify-between py-2.5 border-b border-gray-50 last:border-0">
+              <div><p className="text-sm text-gray-900">{r.client?.nomRaisonSociale}</p><p className="text-xs text-gray-400">{r.produit?.nom} · {r.quantite} unités</p></div>
+              <div className="flex items-center gap-3"><span className="text-sm text-gray-600">{fmt(r.montantTotalTtc)}</span><StatutRetraitBadge statut={r.statut} /></div>
             </div>
           ))}
         </div>
       </div>
+      {showObjectif && <ObjectifModal objectif={objectif} onClose={() => setShowObjectif(false)} onSaved={() => { setShowObjectif(false); onRefresh(); }} />}
     </div>
   );
 }
@@ -308,7 +441,10 @@ function ClientModal({ onClose, onCreated }) {
               <button key={t} onClick={() => setType(t)} className="flex-1 py-1.5 rounded-md" style={{ background: type === t ? "#fff" : "transparent" }}>{t === "PARTICULIER" ? "Particulier" : "Entreprise"}</button>
             ))}
           </div>
-          <input value={form.nomRaisonSociale} onChange={(e) => setForm({ ...form, nomRaisonSociale: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Nom / Raison sociale" />
+          <div>
+            <label className="text-xs text-gray-500 mb-1 block">Nom du compte chez Orion International</label>
+            <input value={form.nomRaisonSociale} onChange={(e) => setForm({ ...form, nomRaisonSociale: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Nom / Raison sociale" />
+          </div>
           {type === "ENTREPRISE" && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input value={form.dfe} onChange={(e) => setForm({ ...form, dfe: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="DFE" />
@@ -369,32 +505,70 @@ function HistoriqueModal({ client, onClose }) {
     api.getClient(client.id).then(setDetail).finally(() => setChargement(false));
   }, [client.id]);
 
+  const bons = detail?.commandes || [];
+  const tousRetraits = bons.flatMap((c) => (c.lignes || []).flatMap((l) => (l.retraits || []).map((r) => ({ ...r, produit: l.produit }))));
+  const factures = tousRetraits.filter((r) => ["LIVRE", "FACTURE"].includes(r.statut));
+  const payees = factures.filter((r) => (r.montantPaye || 0) >= r.montantTotalTtc);
+  const partielles = factures.filter((r) => (r.montantPaye || 0) > 0 && (r.montantPaye || 0) < r.montantTotalTtc);
+  const impayees = factures.filter((r) => !(r.montantPaye > 0));
+
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-xl w-full max-w-lg p-6 max-h-[90vh] overflow-auto">
+      <div className="bg-white rounded-xl w-full max-w-2xl p-6 max-h-[90vh] overflow-auto">
         <div className="flex items-center justify-between mb-2">
           <h3 className="font-semibold text-gray-900">Historique — {client.nomRaisonSociale}</h3>
           <button onClick={onClose}><X size={18} /></button>
         </div>
-        <div className="flex items-center gap-2 mb-4">
+        <div className="flex items-center gap-2 mb-5">
           <CategorieTailleBadge client={client} />
           <span className="text-xs text-gray-400">{client.potentielMensuelTonnes ? `${client.potentielMensuelTonnes} t/mois` : "Potentiel non renseigné"}</span>
         </div>
+
         {chargement && <p className="text-sm text-gray-400">Chargement...</p>}
-        {!chargement && (!detail?.commandes || detail.commandes.length === 0) && (
-          <p className="text-sm text-gray-400">Aucune commande pour ce client pour l'instant.</p>
+
+        {!chargement && factures.length > 0 && (
+          <div className="grid grid-cols-3 gap-3 mb-5">
+            <div className="bg-emerald-50 rounded-lg p-3 text-center">
+              <p className="text-lg font-semibold text-emerald-700">{payees.length}</p>
+              <p className="text-xs text-emerald-700">Payées</p>
+            </div>
+            <div className="rounded-lg p-3 text-center" style={{ background: "#FBEFEA" }}>
+              <p className="text-lg font-semibold" style={{ color: ORANGE }}>{partielles.length}</p>
+              <p className="text-xs" style={{ color: ORANGE }}>Partielles</p>
+            </div>
+            <div className="bg-red-50 rounded-lg p-3 text-center">
+              <p className="text-lg font-semibold text-red-600">{impayees.length}</p>
+              <p className="text-xs text-red-600">Impayées</p>
+            </div>
+          </div>
         )}
-        <div className="space-y-2">
-          {detail?.commandes?.map((c) => (
-            <div key={c.id} className="border border-gray-100 rounded-lg p-3 flex items-center justify-between">
-              <div>
-                <p className="text-sm text-gray-900">Commande #{c.id}</p>
-                <p className="text-xs text-gray-400">{new Date(c.dateCreation).toLocaleDateString("fr-FR")}</p>
+
+        {!chargement && bons.length === 0 && (
+          <p className="text-sm text-gray-400">Aucun bon de commande pour ce client pour l'instant.</p>
+        )}
+
+        <div className="space-y-4">
+          {bons.map((bon) => (
+            <div key={bon.id} className="border border-gray-100 rounded-lg p-3">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-sm text-gray-900">Bon #{bon.id} · {new Date(bon.dateCreation).toLocaleDateString("fr-FR")}</p>
+                <StatutBonBadge statut={bon.statut} />
               </div>
-              <div className="flex items-center gap-3">
-                <span className="text-sm text-gray-700">{fmt(c.montantTotalTtc)}</span>
-                <StatutBadge statut={c.statut} />
-              </div>
+              {(bon.lignes || []).map((l) => (
+                <div key={l.id} className="pl-3 border-l-2 border-gray-100 mb-2">
+                  <p className="text-xs text-gray-500 mb-1">{l.produit?.nom} — {l.quantiteRetireeCumulee}/{l.quantiteTotale} retiré{l.quantiteRetireeCumulee !== l.quantiteTotale ? ` (reste ${l.quantiteTotale - l.quantiteRetireeCumulee})` : ""}</p>
+                  {(l.retraits || []).map((r) => (
+                    <div key={r.id} className="flex items-center justify-between py-1 text-xs">
+                      <span className="text-gray-600">{r.quantite} unités · {new Date(r.dateCreation).toLocaleDateString("fr-FR")}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-gray-700">{fmt(r.montantTotalTtc)}</span>
+                        <StatutRetraitBadge statut={r.statut} />
+                        {["LIVRE", "FACTURE"].includes(r.statut) && <PaiementBadge retrait={r} />}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
           ))}
         </div>
@@ -467,7 +641,7 @@ function CommandeModal({ clients, produits, onClose, onCreated }) {
       });
       onCreated();
     } catch (e) {
-      setErreur(e.message || "Erreur lors de la création de la commande.");
+      setErreur(e.message || "Erreur lors de la création du bon de commande.");
     } finally {
       setEnvoi(false);
     }
@@ -476,7 +650,8 @@ function CommandeModal({ clients, produits, onClose, onCreated }) {
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl w-full max-w-lg p-6 max-h-[90vh] overflow-auto">
-        <div className="flex items-center justify-between mb-5"><h3 className="font-semibold text-gray-900">Nouvelle commande</h3><button onClick={onClose}><X size={18} /></button></div>
+        <div className="flex items-center justify-between mb-5"><h3 className="font-semibold text-gray-900">Nouveau bon de commande</h3><button onClick={onClose}><X size={18} /></button></div>
+        <p className="text-xs text-gray-400 mb-4">Le client s'engage sur une quantité totale. Il pourra ensuite venir la retirer en une ou plusieurs fois.</p>
         {clients.length === 0 || produits.length === 0 ? (
           <p className="text-sm text-gray-400">Créez d'abord au moins un client et un produit.</p>
         ) : (
@@ -493,7 +668,10 @@ function CommandeModal({ clients, produits, onClose, onCreated }) {
               <select value={produitId} onChange={(e) => setProduitId(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
                 {produits.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
               </select>
-              <input type="number" min="1" value={quantite} onChange={(e) => setQuantite(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">Quantité totale engagée</label>
+                <input type="number" min="1" value={quantite} onChange={(e) => setQuantite(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              </div>
             </div>
             <select value={modePaiement} onChange={(e) => setModePaiement(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
               <option value="ESPECE">Espèce</option><option value="VERSEMENT">Versement</option><option value="VIREMENT">Virement</option><option value="CHEQUE">Chèque</option><option value="MOBILE_MONEY_GMA">Mobile Money GMA</option>
@@ -546,7 +724,7 @@ function EditCommandeModal({ commande, onClose, onSaved }) {
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl w-full max-w-md p-6">
-        <div className="flex items-center justify-between mb-5"><h3 className="font-semibold text-gray-900">Modifier la commande #{commande.id}</h3><button onClick={onClose}><X size={18} /></button></div>
+        <div className="flex items-center justify-between mb-5"><h3 className="font-semibold text-gray-900">Modifier le bon #{commande.id}</h3><button onClick={onClose}><X size={18} /></button></div>
         <div className="space-y-4">
           <select value={modePaiement} onChange={(e) => setModePaiement(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
             <option value="ESPECE">Espèce</option><option value="VERSEMENT">Versement</option><option value="VIREMENT">Virement</option><option value="CHEQUE">Chèque</option><option value="MOBILE_MONEY_GMA">Mobile Money GMA</option>
@@ -572,15 +750,175 @@ function EditCommandeModal({ commande, onClose, onSaved }) {
   );
 }
 
+// Enregistrement d'un retrait partiel sur une ligne de bon de commande, avec preuve de paiement (fichier ou photo).
+function RetraitModal({ ligne, onClose, onCreated }) {
+  const restant = ligne.quantiteTotale - ligne.quantiteRetireeCumulee;
+  const [quantite, setQuantite] = useState(Math.min(1, restant));
+  const [fichier, setFichier] = useState(null);
+  const [nomFichier, setNomFichier] = useState("");
+  const [erreur, setErreur] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+
+  async function handleFichier(e) {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setNomFichier(f.name);
+    const dataUrl = await fichierEnDataUrl(f);
+    setFichier(dataUrl);
+  }
+
+  async function handleSave() {
+    const qte = Number(quantite);
+    if (!qte || qte <= 0) return setErreur("Indiquez une quantité valide.");
+    if (qte > restant) return setErreur(`La quantité restante disponible est de ${restant}.`);
+    setEnvoi(true); setErreur("");
+    try {
+      await api.creerRetrait({ commandeLigneId: ligne.id, quantite: qte, preuveFichierUrl: fichier || undefined });
+      onCreated();
+    } catch (e) {
+      setErreur(e.message || "Erreur lors de l'enregistrement du retrait.");
+    } finally {
+      setEnvoi(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-xl w-full max-w-md p-6">
+        <div className="flex items-center justify-between mb-5"><h3 className="font-semibold text-gray-900">Nouveau retrait — {ligne.produit?.nom}</h3><button onClick={onClose}><X size={18} /></button></div>
+        <p className="text-xs text-gray-400 mb-4">Quantité restante sur ce bon : <strong>{restant}</strong></p>
+        <div className="space-y-4">
+          <div>
+            <label className="text-xs text-gray-500 mb-1 block">Quantité retirée aujourd'hui</label>
+            <input type="number" min="1" max={restant} value={quantite} onChange={(e) => setQuantite(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label className="text-xs text-gray-500 mb-1 block">Preuve de paiement</label>
+            <div className="flex gap-2">
+              <label className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-gray-200 rounded-lg py-3 text-xs text-gray-500 cursor-pointer hover:border-gray-300">
+                <Upload size={14} /> Fichier
+                <input type="file" accept="image/*,.pdf" className="hidden" onChange={handleFichier} />
+              </label>
+              <label className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-gray-200 rounded-lg py-3 text-xs text-gray-500 cursor-pointer hover:border-gray-300">
+                <Camera size={14} /> Photo
+                <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleFichier} />
+              </label>
+            </div>
+            {nomFichier && <p className="text-xs text-emerald-600 mt-1.5 flex items-center gap-1"><CheckCircle2 size={12} /> {nomFichier}</p>}
+          </div>
+          {erreur && <div className="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{erreur}</div>}
+        </div>
+        <div className="flex justify-end gap-2 mt-6">
+          <button onClick={onClose} className="px-4 py-2 text-sm rounded-lg border border-gray-200 text-gray-600">Annuler</button>
+          <button disabled={envoi} onClick={handleSave} style={{ background: NAVY }} className="px-4 py-2 text-sm rounded-lg text-white disabled:opacity-60">{envoi ? "Envoi..." : "Envoyer pour validation"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PaiementModal({ retrait, onClose, onSaved }) {
+  const [montantPaye, setMontantPaye] = useState(retrait.montantPaye || "");
+  const [envoi, setEnvoi] = useState(false);
+
+  async function handleSave() {
+    setEnvoi(true);
+    try {
+      await api.enregistrerPaiementRetrait(retrait.id, Number(montantPaye) || 0);
+      onSaved();
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setEnvoi(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-xl w-full max-w-sm p-6">
+        <div className="flex items-center justify-between mb-4"><h3 className="font-semibold text-gray-900">Enregistrer le paiement</h3><button onClick={onClose}><X size={18} /></button></div>
+        <p className="text-xs text-gray-400 mb-4">Montant total dû : <strong>{fmt(retrait.montantTotalTtc)}</strong></p>
+        <input type="number" min="0" max={retrait.montantTotalTtc} value={montantPaye} onChange={(e) => setMontantPaye(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Montant payé" />
+        <div className="flex justify-end gap-2 mt-6">
+          <button onClick={onClose} className="px-4 py-2 text-sm rounded-lg border border-gray-200 text-gray-600">Annuler</button>
+          <button disabled={envoi} onClick={handleSave} style={{ background: NAVY }} className="px-4 py-2 text-sm rounded-lg text-white disabled:opacity-60">{envoi ? "..." : "Enregistrer"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LigneBonCommande({ ligne, role, onRefresh }) {
+  const [showRetrait, setShowRetrait] = useState(false);
+  const [paiementRetrait, setPaiementRetrait] = useState(null);
+  const restant = ligne.quantiteTotale - ligne.quantiteRetireeCumulee;
+  const pourcentage = Math.round((ligne.quantiteRetireeCumulee / ligne.quantiteTotale) * 100);
+
+  async function agirRetrait(r, action) {
+    try {
+      if (action === "valider") await api.validerRetrait(r.id);
+      else if (action === "livrer") await api.confirmerLivraisonRetrait(r.id);
+      else if (action === "facturer") await api.facturerRetrait(r.id);
+      onRefresh();
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  const actionSuivante = { EN_ATTENTE_VALIDATION: "valider", VALIDE: "livrer", LIVRE: "facturer" };
+  const labelAction = { valider: "Valider", livrer: "Confirmer livraison", facturer: "Facturer" };
+
+  return (
+    <div className="border-t border-gray-50 pt-3 mt-3 first:border-t-0 first:pt-0 first:mt-0">
+      <div className="flex items-center justify-between mb-1.5">
+        <p className="text-sm text-gray-900">{ligne.produit?.nom}</p>
+        <p className="text-xs text-gray-500">{ligne.quantiteRetireeCumulee}/{ligne.quantiteTotale} · reste {restant}</p>
+      </div>
+      <div className="w-full h-1.5 rounded-full bg-gray-100 overflow-hidden mb-2">
+        <div className="h-full rounded-full" style={{ width: `${pourcentage}%`, background: NAVY }} />
+      </div>
+
+      {(ligne.retraits || []).length > 0 && (
+        <div className="space-y-1.5 mb-2">
+          {ligne.retraits.map((r) => (
+            <div key={r.id} className="flex items-center justify-between text-xs bg-gray-50 rounded-lg px-2.5 py-1.5 flex-wrap gap-1.5">
+              <span className="text-gray-600">{r.quantite} unités · {fmt(r.montantTotalTtc)}</span>
+              <div className="flex items-center gap-1.5">
+                <StatutRetraitBadge statut={r.statut} />
+                {["LIVRE", "FACTURE"].includes(r.statut) && <PaiementBadge retrait={r} />}
+                {role === "NIVEAU_1" && ["LIVRE", "FACTURE"].includes(r.statut) && (
+                  <button onClick={() => setPaiementRetrait(r)} className="text-gray-400 hover:text-gray-700"><Wallet size={13} /></button>
+                )}
+                {role === "NIVEAU_1" && actionSuivante[r.statut] && (
+                  <button onClick={() => agirRetrait(r, actionSuivante[r.statut])} style={{ background: NAVY }} className="text-white text-[11px] px-2 py-1 rounded">
+                    {labelAction[actionSuivante[r.statut]]}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {restant > 0 && (
+        <button onClick={() => setShowRetrait(true)} className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:border-gray-300">
+          <Plus size={12} /> Nouveau retrait
+        </button>
+      )}
+
+      {showRetrait && <RetraitModal ligne={ligne} onClose={() => setShowRetrait(false)} onCreated={() => { setShowRetrait(false); onRefresh(); }} />}
+      {paiementRetrait && <PaiementModal retrait={paiementRetrait} onClose={() => setPaiementRetrait(null)} onSaved={() => { setPaiementRetrait(null); onRefresh(); }} />}
+    </div>
+  );
+}
+
 function Commandes({ commandes, clients, produits, role, onRefresh }) {
   const [showModal, setShowModal] = useState(false);
   const [commandeAModifier, setCommandeAModifier] = useState(null);
-  const actionLabel = { EN_ATTENTE_VALIDATION: "Valider", VALIDEE_ATTENTE_LIVRAISON: "Confirmer livraison" };
 
-  async function agir(c) {
+  async function validerBon(c) {
     try {
-      if (c.statut === "EN_ATTENTE_VALIDATION") await api.validerCommande(c.id, new Date().toISOString());
-      else if (c.statut === "VALIDEE_ATTENTE_LIVRAISON") await api.confirmerLivraison(c.id);
+      await api.validerBon(c.id);
       onRefresh();
     } catch (e) {
       alert(e.message);
@@ -588,7 +926,7 @@ function Commandes({ commandes, clients, produits, role, onRefresh }) {
   }
 
   async function supprimer(c) {
-    if (!confirm(`Supprimer la commande #${c.id} ? Cette action est définitive.`)) return;
+    if (!confirm(`Supprimer le bon de commande #${c.id} ? Cette action est définitive.`)) return;
     try {
       await api.deleteCommande(c.id);
       onRefresh();
@@ -600,39 +938,47 @@ function Commandes({ commandes, clients, produits, role, onRefresh }) {
   return (
     <div className="p-4 md:p-8">
       <div className="flex items-center justify-between mb-5">
-        <p className="text-sm text-gray-400">{commandes.length} commandes</p>
-        <button onClick={() => setShowModal(true)} style={{ background: NAVY }} className="flex items-center gap-1.5 text-white text-sm px-4 py-2 rounded-lg"><Plus size={15} /> Nouvelle commande</button>
+        <p className="text-sm text-gray-400">{commandes.length} bons de commande</p>
+        <button onClick={() => setShowModal(true)} style={{ background: NAVY }} className="flex items-center gap-1.5 text-white text-sm px-4 py-2 rounded-lg"><Plus size={15} /> Nouveau bon de commande</button>
       </div>
       <div className="space-y-3">
-        {commandes.length === 0 && <p className="text-sm text-gray-400">Aucune commande pour l'instant.</p>}
+        {commandes.length === 0 && <p className="text-sm text-gray-400">Aucun bon de commande pour l'instant.</p>}
         {commandes.map((c) => (
-          <div key={c.id} className="bg-white rounded-xl border border-gray-100 p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-4">
-              <div style={{ background: "#F5F6F8" }} className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0"><ShoppingCart size={16} style={{ color: NAVY }} /></div>
-              <div>
-                <p className="text-sm text-gray-900">#{c.id} · {c.client?.nomRaisonSociale}</p>
-                {(c.credit || c.delaiPaiementJours) && (
-                  <p className="text-xs text-gray-400">
-                    {c.credit ? `Crédit : ${fmt(c.credit)}` : ""}{c.credit && c.delaiPaiementJours ? " · " : ""}{c.delaiPaiementJours ? `Délai : ${c.delaiPaiementJours} j` : ""}
-                  </p>
+          <div key={c.id} className="bg-white rounded-xl border border-gray-100 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+              <div className="flex items-center gap-4">
+                <div style={{ background: "#F5F6F8" }} className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0"><ShoppingCart size={16} style={{ color: NAVY }} /></div>
+                <div>
+                  <p className="text-sm text-gray-900">#{c.id} · {c.client?.nomRaisonSociale}</p>
+                  {(c.credit || c.delaiPaiementJours) && (
+                    <p className="text-xs text-gray-400">
+                      {c.credit ? `Crédit : ${fmt(c.credit)}` : ""}{c.credit && c.delaiPaiementJours ? " · " : ""}{c.delaiPaiementJours ? `Délai : ${c.delaiPaiementJours} j` : ""}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <StatutBonBadge statut={c.statut} />
+                {role === "NIVEAU_1" && c.statut === "EN_ATTENTE_VALIDATION" && (
+                  <button onClick={() => validerBon(c)} style={{ background: NAVY }} className="flex items-center gap-1.5 text-xs font-medium text-white px-3 py-1.5 rounded-lg">
+                    <CheckCircle2 size={13} /> Valider le bon
+                  </button>
+                )}
+                {role === "NIVEAU_1" && (
+                  <>
+                    <button onClick={() => setCommandeAModifier(c)} title="Modifier" className="text-gray-400 hover:text-gray-700 p-1.5"><Edit2 size={15} /></button>
+                    <button onClick={() => supprimer(c)} title="Supprimer" className="text-gray-400 hover:text-red-600 p-1.5"><Trash2 size={15} /></button>
+                  </>
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-3 flex-wrap">
-              <span className="text-sm text-gray-700">{fmt(c.montantTotalTtc)}</span>
-              <StatutBadge statut={c.statut} />
-              {role === "NIVEAU_1" && actionLabel[c.statut] && (
-                <button onClick={() => agir(c)} style={{ background: NAVY }} className="flex items-center gap-1.5 text-xs font-medium text-white px-3 py-1.5 rounded-lg">
-                  {c.statut === "VALIDEE_ATTENTE_LIVRAISON" ? <Truck size={13} /> : <CheckCircle2 size={13} />}{actionLabel[c.statut]}
-                </button>
-              )}
-              {role === "NIVEAU_1" && (
-                <>
-                  <button onClick={() => setCommandeAModifier(c)} title="Modifier" className="text-gray-400 hover:text-gray-700 p-1.5"><Edit2 size={15} /></button>
-                  <button onClick={() => supprimer(c)} title="Supprimer" className="text-gray-400 hover:text-red-600 p-1.5"><Trash2 size={15} /></button>
-                </>
-              )}
-            </div>
+            {c.statut !== "EN_ATTENTE_VALIDATION" && (
+              <div className="pl-14">
+                {(c.lignes || []).map((l) => (
+                  <LigneBonCommande key={l.id} ligne={l} role={role} onRefresh={onRefresh} />
+                ))}
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -648,14 +994,15 @@ function Commandes({ commandes, clients, produits, role, onRefresh }) {
   );
 }
 
+
 function Produits({ produits, onRefresh }) {
-  const [form, setForm] = useState({ nom: "", prixUnitaire: "", unite: "sac", tauxTva: 9 });
+  const [form, setForm] = useState({ nom: "", prixAchat: "", prixUnitaire: "", unite: "sac", tauxTva: 9 });
   const [showForm, setShowForm] = useState(false);
 
   async function handleSave() {
     if (!form.nom.trim() || !form.prixUnitaire) return;
-    await api.createProduit({ ...form, prixUnitaire: Number(form.prixUnitaire), tauxTva: Number(form.tauxTva) });
-    setForm({ nom: "", prixUnitaire: "", unite: "sac", tauxTva: 9 });
+    await api.createProduit({ ...form, prixAchat: form.prixAchat ? Number(form.prixAchat) : 0, prixUnitaire: Number(form.prixUnitaire), tauxTva: Number(form.tauxTva) });
+    setForm({ nom: "", prixAchat: "", prixUnitaire: "", unite: "sac", tauxTva: 9 });
     setShowForm(false);
     onRefresh();
   }
@@ -667,17 +1014,38 @@ function Produits({ produits, onRefresh }) {
         <button onClick={() => setShowForm(!showForm)} style={{ background: NAVY }} className="flex items-center gap-1.5 text-white text-sm px-4 py-2 rounded-lg"><Plus size={15} /> Nouveau produit</button>
       </div>
       {showForm && (
-        <div className="bg-white rounded-xl border border-gray-100 p-5 mb-5 grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <input value={form.nom} onChange={(e) => setForm({ ...form, nom: e.target.value })} className="border border-gray-200 rounded-lg px-3 py-2 text-sm col-span-2" placeholder="Nom du produit" />
-          <input type="number" value={form.prixUnitaire} onChange={(e) => setForm({ ...form, prixUnitaire: e.target.value })} className="border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Prix HT" />
-          <button onClick={handleSave} style={{ background: NAVY }} className="text-white text-sm rounded-lg">Ajouter</button>
+        <div className="bg-white rounded-xl border border-gray-100 p-5 mb-5 grid grid-cols-1 sm:grid-cols-5 gap-3">
+          <input value={form.nom} onChange={(e) => setForm({ ...form, nom: e.target.value })} className="border border-gray-200 rounded-lg px-3 py-2 text-sm sm:col-span-2" placeholder="Nom du produit" />
+          <div>
+            <label className="text-xs text-gray-500 mb-1 block">Prix d'achat (fournisseur)</label>
+            <input type="number" value={form.prixAchat} onChange={(e) => setForm({ ...form, prixAchat: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="0" />
+          </div>
+          <div>
+            <label className="text-xs text-gray-500 mb-1 block">Prix de vente HT</label>
+            <input type="number" value={form.prixUnitaire} onChange={(e) => setForm({ ...form, prixUnitaire: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="0" />
+          </div>
+          <button onClick={handleSave} style={{ background: NAVY }} className="text-white text-sm rounded-lg self-end h-[38px]">Ajouter</button>
         </div>
       )}
       <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto">
         {produits.length === 0 ? <p className="text-sm text-gray-400 p-5">Aucun produit pour l'instant.</p> : (
-          <table className="w-full text-sm min-w-[600px]">
-            <thead><tr className="border-b border-gray-100 text-left text-gray-400"><th className="px-5 py-3 font-medium">Produit</th><th className="px-5 py-3 font-medium">Prix HT</th><th className="px-5 py-3 font-medium">TVA</th></tr></thead>
-            <tbody>{produits.map((p) => (<tr key={p.id} className="border-b border-gray-50 last:border-0"><td className="px-5 py-3.5 text-gray-900">{p.nom}</td><td className="px-5 py-3.5 text-gray-600">{fmt(p.prixUnitaire)}</td><td className="px-5 py-3.5 text-gray-600">{p.tauxTva}%</td></tr>))}</tbody>
+          <table className="w-full text-sm min-w-[650px]">
+            <thead><tr className="border-b border-gray-100 text-left text-gray-400">
+              <th className="px-5 py-3 font-medium">Produit</th>
+              <th className="px-5 py-3 font-medium">Prix d'achat</th>
+              <th className="px-5 py-3 font-medium">Prix de vente HT</th>
+              <th className="px-5 py-3 font-medium">Marge unitaire</th>
+              <th className="px-5 py-3 font-medium">TVA</th>
+            </tr></thead>
+            <tbody>{produits.map((p) => (
+              <tr key={p.id} className="border-b border-gray-50 last:border-0">
+                <td className="px-5 py-3.5 text-gray-900">{p.nom}</td>
+                <td className="px-5 py-3.5 text-gray-500">{fmt(p.prixAchat)}</td>
+                <td className="px-5 py-3.5 text-gray-600">{fmt(p.prixUnitaire)}</td>
+                <td className="px-5 py-3.5 text-emerald-600">{fmt(p.prixUnitaire - (p.prixAchat || 0))}</td>
+                <td className="px-5 py-3.5 text-gray-600">{p.tauxTva}%</td>
+              </tr>
+            ))}</tbody>
           </table>
         )}
       </div>
@@ -685,29 +1053,187 @@ function Produits({ produits, onRefresh }) {
   );
 }
 
-function Rapports({ commandes }) {
-  const totalTTC = commandes.filter((c) => ["LIVREE", "FACTUREE"].includes(c.statut)).reduce((s, c) => s + c.montantTotalTtc, 0);
-  const tva = commandes.reduce((s, c) => s + (c.montantTva || 0), 0);
-  const beneficeNetBrut = Math.round(totalTTC * 0.35);
-  const provision = Math.round(beneficeNetBrut * 0.25);
+const LABELS_CATEGORIE_DEPENSE = {
+  ACHAT_MARCHANDISE: "Achat marchandise",
+  TRANSPORT: "Transport",
+  SALAIRES: "Salaires",
+  LOYER: "Loyer",
+  AUTRE: "Autre",
+};
+
+function Depenses({ depenses, onRefresh }) {
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ categorie: "ACHAT_MARCHANDISE", libelle: "", montant: "", tvaDeductible: "", fournisseur: "", date: "" });
+  const [fichier, setFichier] = useState(null);
+  const [nomFichier, setNomFichier] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+
+  async function handleFichier(e) {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setNomFichier(f.name);
+    setFichier(await fichierEnDataUrl(f));
+  }
+
+  async function handleSave() {
+    if (!form.libelle.trim() || !form.montant) return;
+    setEnvoi(true);
+    try {
+      await api.createDepense({ ...form, montant: Number(form.montant), tvaDeductible: Number(form.tvaDeductible || 0), justificatifUrl: fichier || undefined });
+      setForm({ categorie: "ACHAT_MARCHANDISE", libelle: "", montant: "", tvaDeductible: "", fournisseur: "", date: "" });
+      setFichier(null); setNomFichier("");
+      setShowForm(false);
+      onRefresh();
+    } finally {
+      setEnvoi(false);
+    }
+  }
+
+  async function supprimer(id) {
+    if (!confirm("Supprimer cette dépense ?")) return;
+    await api.deleteDepense(id);
+    onRefresh();
+  }
+
+  const totalMontant = depenses.reduce((s, d) => s + d.montant, 0);
+  const totalTvaDeductible = depenses.reduce((s, d) => s + (d.tvaDeductible || 0), 0);
+
+  return (
+    <div className="p-4 md:p-8">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
+        <KpiCard label="Total des dépenses" value={fmt(totalMontant)} icon={Receipt} />
+        <KpiCard label="TVA déductible cumulée" value={fmt(totalTvaDeductible)} icon={Wallet} />
+      </div>
+      <div className="flex items-center justify-between mb-5">
+        <p className="text-sm text-gray-400">{depenses.length} dépenses enregistrées</p>
+        <button onClick={() => setShowForm(!showForm)} style={{ background: NAVY }} className="flex items-center gap-1.5 text-white text-sm px-4 py-2 rounded-lg"><Plus size={15} /> Nouvelle dépense</button>
+      </div>
+      {showForm && (
+        <div className="bg-white rounded-xl border border-gray-100 p-5 mb-5 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <select value={form.categorie} onChange={(e) => setForm({ ...form, categorie: e.target.value })} className="border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              {Object.entries(LABELS_CATEGORIE_DEPENSE).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+            <input value={form.fournisseur} onChange={(e) => setForm({ ...form, fournisseur: e.target.value })} className="border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Fournisseur (optionnel)" />
+          </div>
+          <input value={form.libelle} onChange={(e) => setForm({ ...form, libelle: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Libellé de la dépense" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-xs text-gray-500 mb-1 block">Montant (F CFA)</label>
+              <input type="number" value={form.montant} onChange={(e) => setForm({ ...form, montant: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="text-xs text-gray-500 mb-1 block">TVA déductible</label>
+              <input type="number" value={form.tvaDeductible} onChange={(e) => setForm({ ...form, tvaDeductible: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="0" />
+            </div>
+            <div>
+              <label className="text-xs text-gray-500 mb-1 block">Date</label>
+              <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            </div>
+          </div>
+          <div>
+            <label className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-gray-200 rounded-lg py-2.5 text-xs text-gray-500 cursor-pointer hover:border-gray-300">
+              <Upload size={13} /> Justificatif (fichier ou photo)
+              <input type="file" accept="image/*,.pdf" className="hidden" onChange={handleFichier} />
+            </label>
+            {nomFichier && <p className="text-xs text-emerald-600 mt-1.5">{nomFichier}</p>}
+          </div>
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setShowForm(false)} className="px-4 py-2 text-sm rounded-lg border border-gray-200 text-gray-600">Annuler</button>
+            <button disabled={envoi} onClick={handleSave} style={{ background: NAVY }} className="px-4 py-2 text-sm rounded-lg text-white disabled:opacity-60">{envoi ? "..." : "Enregistrer"}</button>
+          </div>
+        </div>
+      )}
+      <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto">
+        {depenses.length === 0 ? <p className="text-sm text-gray-400 p-5">Aucune dépense pour l'instant.</p> : (
+          <table className="w-full text-sm min-w-[650px]">
+            <thead><tr className="border-b border-gray-100 text-left text-gray-400">
+              <th className="px-5 py-3 font-medium">Libellé</th><th className="px-5 py-3 font-medium">Catégorie</th><th className="px-5 py-3 font-medium">Montant</th><th className="px-5 py-3 font-medium">TVA déductible</th><th className="px-5 py-3 font-medium">Date</th><th className="px-5 py-3 font-medium"></th>
+            </tr></thead>
+            <tbody>{depenses.map((d) => (
+              <tr key={d.id} className="border-b border-gray-50 last:border-0">
+                <td className="px-5 py-3.5 text-gray-900">{d.libelle}{d.fournisseur ? ` — ${d.fournisseur}` : ""}</td>
+                <td className="px-5 py-3.5 text-gray-500">{LABELS_CATEGORIE_DEPENSE[d.categorie]}</td>
+                <td className="px-5 py-3.5 text-gray-600">{fmt(d.montant)}</td>
+                <td className="px-5 py-3.5 text-gray-600">{fmt(d.tvaDeductible)}</td>
+                <td className="px-5 py-3.5 text-gray-500">{new Date(d.date).toLocaleDateString("fr-FR")}</td>
+                <td className="px-5 py-3.5 text-right"><button onClick={() => supprimer(d.id)} className="text-gray-400 hover:text-red-600"><Trash2 size={14} /></button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Rapports({ commandes, depenses, objectif }) {
+  const retraits = tousLesRetraits(commandes);
+  const retraitsComptes = retraits.filter((r) => ["LIVRE", "FACTURE"].includes(r.statut));
+  const totalTTC = retraitsComptes.reduce((s, r) => s + r.montantTotalTtc, 0);
+  const tvaCollectee = retraitsComptes.reduce((s, r) => s + (r.montantTva || 0), 0);
+  const margeVente = retraitsComptes.reduce((s, r) => {
+    const prixAchat = r.produit?.prixAchat || 0;
+    return s + (r.montantHt - prixAchat * r.quantite);
+  }, 0);
+
+  const totalDepenses = depenses.reduce((s, d) => s + d.montant, 0);
+  const tvaDeductible = depenses.reduce((s, d) => s + (d.tvaDeductible || 0), 0);
+  const tvaNetteAPayer = Math.max(0, tvaCollectee - tvaDeductible);
+
+  const beneficeNetBrut = margeVente - totalDepenses;
+  const provision = Math.round(Math.max(0, beneficeNetBrut) * 0.25);
   const resultatNet = beneficeNetBrut - provision;
+
+  const quantiteVendue = retraits.filter((r) => ["VALIDE", "LIVRE", "FACTURE"].includes(r.statut)).reduce((s, r) => s + r.quantite, 0);
+
   const lignes = [
     { label: "Chiffre d'affaires TTC", val: totalTTC },
-    { label: "TVA collectée", val: tva },
-    { label: "Bénéfice net brut estimé", val: beneficeNetBrut },
+    { label: "TVA collectée", val: tvaCollectee },
+    { label: "TVA déductible (dépenses)", val: -tvaDeductible },
+    { label: "TVA nette à payer (régime RSI)", val: tvaNetteAPayer, strong: true },
+  ];
+  const lignesResultat = [
+    { label: "Marge sur ventes (vente − achat)", val: margeVente },
+    { label: "Dépenses", val: -totalDepenses },
+    { label: "Bénéfice net brut", val: beneficeNetBrut },
     { label: "Provision impôts (25%)", val: -provision },
     { label: "Résultat net final", val: resultatNet, strong: true },
   ];
+
   return (
-    <div className="p-4 md:p-8">
-      <div className="bg-white rounded-xl border border-gray-100 p-5 max-w-xl">
-        <h3 className="font-medium text-gray-900 mb-4">Bilan</h3>
-        {lignes.map((l) => (
-          <div key={l.label} className={"flex items-center justify-between py-2.5 " + (l.strong ? "" : "border-b border-gray-50")}>
-            <span className={l.strong ? "text-sm font-medium text-gray-900" : "text-sm text-gray-500"}>{l.label}</span>
-            <span className={l.strong ? "text-base font-semibold" : "text-sm text-gray-700"} style={l.strong ? { color: NAVY } : {}}>{fmt(l.val)}</span>
+    <div className="p-4 md:p-8 space-y-6">
+      {objectif?.quantiteTonnes && (
+        <div className="bg-white rounded-xl border border-gray-100 p-5">
+          <div className="flex items-center gap-2 mb-3"><Target size={16} style={{ color: NAVY }} /><h3 className="font-medium text-gray-900">Suivi de l'objectif mensuel</h3></div>
+          <div className="flex items-baseline justify-between mb-2">
+            <p className="text-2xl font-semibold text-gray-900">{quantiteVendue.toFixed(1)} t vendues</p>
+            <p className="text-sm text-gray-400">objectif {objectif.quantiteTonnes} t</p>
           </div>
-        ))}
+          <div className="w-full h-2.5 rounded-full bg-gray-100 overflow-hidden">
+            <div className="h-full rounded-full" style={{ width: `${Math.min(100, (quantiteVendue / objectif.quantiteTonnes) * 100)}%`, background: NAVY }} />
+          </div>
+        </div>
+      )}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white rounded-xl border border-gray-100 p-5">
+          <h3 className="font-medium text-gray-900 mb-4">TVA (régime RSI)</h3>
+          {lignes.map((l) => (
+            <div key={l.label} className={"flex items-center justify-between py-2.5 " + (l.strong ? "" : "border-b border-gray-50")}>
+              <span className={l.strong ? "text-sm font-medium text-gray-900" : "text-sm text-gray-500"}>{l.label}</span>
+              <span className={l.strong ? "text-base font-semibold" : "text-sm text-gray-700"} style={l.strong ? { color: NAVY } : {}}>{fmt(l.val)}</span>
+            </div>
+          ))}
+        </div>
+        <div className="bg-white rounded-xl border border-gray-100 p-5">
+          <h3 className="font-medium text-gray-900 mb-4">Bilan</h3>
+          {lignesResultat.map((l) => (
+            <div key={l.label} className={"flex items-center justify-between py-2.5 " + (l.strong ? "" : "border-b border-gray-50")}>
+              <span className={l.strong ? "text-sm font-medium text-gray-900" : "text-sm text-gray-500"}>{l.label}</span>
+              <span className={l.strong ? "text-base font-semibold" : "text-sm text-gray-700"} style={l.strong ? { color: NAVY } : {}}>{fmt(l.val)}</span>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -721,14 +1247,19 @@ export default function OrionApp() {
   const [clients, setClients] = useState([]);
   const [produits, setProduits] = useState([]);
   const [commandes, setCommandes] = useState([]);
+  const [depenses, setDepenses] = useState([]);
+  const [objectif, setObjectif] = useState(null);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const role = user?.niveau || "NIVEAU_2";
 
   async function chargerDonnees() {
     try {
-      const [c, p, cmd] = await Promise.all([api.getClients(), api.getProduits(), api.getCommandes()]);
-      setClients(c); setProduits(p); setCommandes(cmd);
+      const [c, p, cmd, obj] = await Promise.all([api.getClients(), api.getProduits(), api.getCommandes(), api.getObjectifMoisCourant()]);
+      setClients(c); setProduits(p); setCommandes(cmd); setObjectif(obj);
+      if (role === "NIVEAU_1") {
+        setDepenses(await api.getDepenses());
+      }
     } catch (e) {
       // Session expirée ou serveur indisponible
       api.clearToken();
@@ -753,11 +1284,11 @@ export default function OrionApp() {
   }, [user]);
 
   const effectiveView = useMemo(() => {
-    if (role === "NIVEAU_2" && (view === "produits" || view === "rapports")) return "dashboard";
+    if (role === "NIVEAU_2" && (view === "produits" || view === "rapports" || view === "depenses")) return "dashboard";
     return view;
   }, [role, view]);
 
-  const titles = { dashboard: "Tableau de bord", clients: "Clients", commandes: "Commandes", produits: "Produits", rapports: "Rapports & état financier" };
+  const titles = { dashboard: "Tableau de bord", clients: "Clients", commandes: "Commandes", produits: "Produits", depenses: "Dépenses", rapports: "Rapports & état financier" };
 
   if (checking) return <div style={{ background: NAVY }} className="min-h-screen" />;
   if (!user) return <LoginScreen onLogin={setUser} />;
@@ -767,11 +1298,12 @@ export default function OrionApp() {
       <Sidebar view={effectiveView} setView={setView} role={role} user={user} onLogout={() => { api.clearToken(); setUser(null); }} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} />
       <div className="flex-1 flex flex-col overflow-auto min-w-0">
         <Topbar title={titles[effectiveView]} onMenuClick={() => setMobileOpen(true)} />
-        {effectiveView === "dashboard" && <Dashboard commandes={commandes} clients={clients} />}
+        {effectiveView === "dashboard" && <Dashboard commandes={commandes} clients={clients} objectif={objectif} role={role} onRefresh={chargerDonnees} />}
         {effectiveView === "clients" && <Clients clients={clients} onRefresh={chargerDonnees} />}
         {effectiveView === "commandes" && <Commandes commandes={commandes} clients={clients} produits={produits} role={role} onRefresh={chargerDonnees} />}
         {effectiveView === "produits" && <Produits produits={produits} onRefresh={chargerDonnees} />}
-        {effectiveView === "rapports" && <Rapports commandes={commandes} />}
+        {effectiveView === "depenses" && <Depenses depenses={depenses} onRefresh={chargerDonnees} />}
+        {effectiveView === "rapports" && <Rapports commandes={commandes} depenses={depenses} objectif={objectif} />}
       </div>
     </div>
   );
